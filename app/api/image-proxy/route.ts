@@ -65,7 +65,7 @@ function checkRateLimit(ip: string): boolean {
   return entry.count <= RATE_LIMIT_MAX
 }
 
-// Browser-like UA ensures OJS nginx rules don't block the request as a bot
+// Honest UA: SiteGround drops Node requests that claim to be Chrome (#292)
 const FETCH_HEADERS = OJS_FETCH_HEADERS
 
 function hostAllowed(url: URL): boolean {

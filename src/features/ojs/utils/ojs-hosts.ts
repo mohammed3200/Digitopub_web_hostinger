@@ -71,14 +71,17 @@ export function isOjsHost(hostname: string): boolean {
 }
 
 /**
- * Headers for server-side requests to OJS images. The OJS host's nginx rules
- * block bot-like requests, so these look like a browser (no Referer, which
- * would trip hotlink protection). Shared by /api/image-proxy and the sync's
- * cover check so both see what a visitor sees.
+ * Headers for server-side requests to OJS images (no Referer, which would trip
+ * hotlink protection). Shared by /api/image-proxy and the sync's cover check so
+ * both see what a visitor sees.
+ *
+ * The User-Agent must identify us honestly. Do NOT go back to a browser UA:
+ * since 2026-11-29 SiteGround (journals.digitopub.com, submitmanager.com) drops
+ * the connection for Node requests that claim to be Chrome ("other side
+ * closed"), which broke every cover and editorial-board photo (#292).
  */
 export const OJS_FETCH_HEADERS = {
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+  "User-Agent": "DigitopubImageProxy/1.0 (+https://digitopub.com)",
   Accept: "image/webp,image/avif,image/png,image/jpeg,image/gif",
   "Accept-Language": "en-US,en;q=0.9",
 } as const

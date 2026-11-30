@@ -98,8 +98,8 @@ makes those tests fail, the change is wrong — never edit the fixture to match.
 `<OjsImage>` is a `"use client"` wrapper around a plain `<img>`. It:
 
 1. Routes OJS hostnames (`submitmanager.com`, `journals.digitopub.com`) through
-   `/api/image-proxy?url=…`, which fetches with a browser User-Agent to bypass
-   the WAF.
+   `/api/image-proxy?url=…`, which fetches server-side with an honest
+   `DigitopubImageProxy/1.0` User-Agent and no Referer.
 2. Tracks load errors in local state; on error renders the `fallback` prop
    (defaults to nothing).
 3. Accepts the same core props as `next/image` (`fill`, `width`, `height`,
@@ -108,12 +108,24 @@ makes those tests fail, the change is wrong — never edit the fixture to match.
 ## Image proxy (`/api/image-proxy`)
 
 - Validates the `url` query param against an allowlist of OJS hosts.
-- Fetches with a browser User-Agent; no `Referer` header.
+- Fetches with `OJS_FETCH_HEADERS` (`src/features/ojs/utils/ojs-hosts.ts`): an
+  honest `DigitopubImageProxy/1.0` User-Agent, no `Referer` header. Never a
+  browser User-Agent (see "All covers 502" below).
 - Validates response `Content-Type` is `image/*`.
 - Returns with `Cache-Control: public, max-age=86400`.
 - Hard limit: 15 MB response body (`IMAGE_PROXY_MAX_BYTES` overrides it); covers
   are up to ~3.4 MB.
 - Answers `HEAD` too, which the cover monitor uses (no image download).
+
+### All covers 502 `Upstream unreachable` (#292)
+
+Every proxied image (covers and editorial-board photos, which fall back to
+initials) failing with `502 Upstream unreachable` means the proxy's `fetch()`
+threw, not that a URL is wrong. In Nov 2026 the cause was SiteGround dropping
+Node requests that claimed to be Chrome (`UND_ERR_SOCKET: other side closed`),
+while curl and other User-Agents worked. To check, run a one-off Node `fetch` of
+a cover URL from the production server with and without `OJS_FETCH_HEADERS`.
+Failures appear gradually as the proxy's 24 h cached copies expire.
 
 ## Adding a new OJS image surface
 
