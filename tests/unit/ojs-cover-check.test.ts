@@ -29,8 +29,11 @@ describe("probeCoverUrl (#239)", () => {
     const fetchImpl = vi.fn().mockResolvedValue(reply(200, { "content-type": "image/png" }))
     expect(await probeCoverUrl(GOOD, { fetchImpl })).toBe("ok")
     expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "HEAD", redirect: "manual" })
-    // Same browser-like headers as /api/image-proxy: OJS nginx blocks bots.
-    expect(fetchImpl.mock.calls[0][1].headers["User-Agent"]).toMatch(/^Mozilla\//)
+    // Same headers as /api/image-proxy. #292: SiteGround drops Node requests
+    // that claim to be Chrome, which broke every cover and board photo.
+    const ua = fetchImpl.mock.calls[0][1].headers["User-Agent"]
+    expect(ua).toMatch(/^DigitopubImageProxy\//)
+    expect(ua).not.toMatch(/Chrome\//)
   })
 
   it.each([404, 410])("is broken for %i", async (status) => {
