@@ -11,7 +11,7 @@ import type { NotificationCampaign } from "@prisma/client"
 import { prisma } from "@/src/lib/db/config"
 import type { NotificationTransport } from "@/src/lib/email/notification-transport"
 
-import { MAX_SEND_ATTEMPTS, RETRY_BACKOFF_MS, getSendLimits, type SendLimits } from "./config"
+import { MAX_SEND_ATTEMPTS, SEND_RUN_TIME_BUDGET_MS, getSendLimits, retryDelayMs, type SendLimits } from "./config"
 import { loadRules } from "./audience"
 import { composeMessage, loadComposeContext, type ComposeContext, type ComposeSubscriber } from "./compose"
 import { estimateSchedule, windowResetsAt } from "./send-schedule"
@@ -28,6 +28,10 @@ export interface SendRunResult {
     remaining: number
     completed_campaigns: string[]
     promoted: number
+    /** Our mailbox reported a sending limit; the run stopped early (#294). */
+    throttled: boolean
+    /** The run used its time budget and left the rest for the next run (#294). */
+    timed_out: boolean
 }
 
 /** Pure: how many messages this run may send. */
@@ -35,9 +39,9 @@ export function computeBudget(limits: SendLimits, sentLastHour: number, sentLast
     return Math.max(0, Math.min(limits.perRun, limits.perHour - sentLastHour, limits.perDay - sentLastDay))
 }
 
-/** A queued delivery may be retried once its backoff (attempts × 10 min) has passed. */
+/** A queued delivery may be retried once its backoff (see retryDelayMs) has passed. */
 function retryReady(attempts: number, updatedAt: Date, now: Date): boolean {
-    return attempts === 0 || now.getTime() - updatedAt.getTime() >= attempts * RETRY_BACKOFF_MS
+    return attempts === 0 || now.getTime() - updatedAt.getTime() >= retryDelayMs(attempts)
 }
 
 async function loadSubscriber(id: bigint): Promise<ComposeSubscriber | null> {
@@ -74,10 +78,12 @@ async function finishCampaigns(campaignIds: bigint[]): Promise<string[]> {
 
 export async function runSendBatch(
     transport: NotificationTransport,
-    opts: { now?: Date; limits?: SendLimits } = {},
+    opts: { now?: Date; limits?: SendLimits; clock?: () => number } = {},
 ): Promise<SendRunResult> {
     const now = opts.now ?? new Date()
     const limits = opts.limits ?? getSendLimits()
+    const clock = opts.clock ?? Date.now
+    const deadline = clock() + SEND_RUN_TIME_BUDGET_MS
 
     // A retry can re-queue rows just after a run marked the campaign sent (#246): re-open it.
     await prisma.notificationCampaign.updateMany({
@@ -96,7 +102,7 @@ export async function runSendBatch(
         prisma.notificationDelivery.count({ where: { status: "sent", sent_at: { gt: new Date(now.getTime() - 24 * HOUR_MS) } } }),
     ])
     const budget = computeBudget(limits, sentLastHour, sentLastDay)
-    const result: SendRunResult = { budget, sent: 0, failed: 0, retried: 0, skipped: 0, remaining: 0, completed_campaigns: [], promoted }
+    const result: SendRunResult = { budget, sent: 0, failed: 0, retried: 0, skipped: 0, remaining: 0, completed_campaigns: [], promoted, throttled: false, timed_out: false }
 
     // Over-fetch so rows still in backoff do not starve the batch.
     const candidates = budget > 0
@@ -113,6 +119,10 @@ export async function runSendBatch(
     const touched = new Set<bigint>()
 
     for (const d of batch) {
+        if (clock() >= deadline) {
+            result.timed_out = true
+            break
+        }
         const key = d.campaign_id.toString()
         let ctx = contexts.get(key)
         if (!ctx) {
@@ -145,6 +155,12 @@ export async function runSendBatch(
         }
 
         const outcome = await transport.send(message)
+        if (!outcome.ok && outcome.throttled) {
+            // Our mailbox is over its limit: give the attempt back and stop; the next run tries again.
+            await prisma.notificationDelivery.update({ where: { id: d.id }, data: { attempts: d.attempts, last_error: outcome.error } })
+            result.throttled = true
+            break
+        }
         if (outcome.ok) {
             await prisma.notificationDelivery.update({ where: { id: d.id }, data: { status: "sent", sent_at: new Date(), last_error: null } })
             await prisma.notificationCampaign.update({ where: { id: d.campaign_id }, data: { sent_count: { increment: 1 } } })

@@ -5,6 +5,7 @@ vi.mock("server-only", () => ({}))
 import { escapeHtml, renderHtmlTemplate, renderTemplate } from "@/src/lib/email/renderer"
 import { classifySmtpError } from "@/src/lib/email/notification-transport"
 import { computeBudget } from "@/src/features/notifications/server/send-service"
+import { MAX_SEND_ATTEMPTS, retryDelayMs } from "@/src/features/notifications/server/config"
 import { buildArticles, buildToc, RAW_BLOCK_VARIABLES } from "@/src/features/notifications/server/render-blocks"
 
 describe("renderHtmlTemplate", () => {
@@ -37,10 +38,51 @@ describe("computeBudget", () => {
 })
 
 describe("classifySmtpError", () => {
-    it("treats 5xx as permanent and everything else as temporary", () => {
-        expect(classifySmtpError({ responseCode: 550, message: "No such user" })).toEqual({ permanent: true, error: "550 No such user" })
-        expect(classifySmtpError({ responseCode: 421, message: "Try later" }).permanent).toBe(false)
-        expect(classifySmtpError({ code: "ECONNRESET" })).toEqual({ permanent: false, error: "ECONNRESET" })
+    const c = (responseCode: number, message: string) => classifySmtpError({ responseCode, message })
+
+    it("keeps the error text with its code, and treats connection errors as temporary", () => {
+        expect(c(550, "No such user")).toEqual({ permanent: true, throttled: false, error: "550 No such user" })
+        expect(classifySmtpError({ code: "ECONNRESET" })).toEqual({ permanent: false, throttled: false, error: "ECONNRESET" })
+    })
+
+    // #294: only a reply about the recipient's address is a hard bounce.
+    it.each([
+        [550, "No such user"],
+        [550, "5.1.1 <r@example.org>: Recipient address rejected: User unknown"],
+        [550, "5.1.10 Recipient address rejected"],
+        [553, "5.1.3 Invalid recipient address syntax"],
+        [550, "5.2.1 The email account that you tried to reach is disabled"],
+    ])("%i %s is a hard bounce", (code, message) => {
+        expect(c(code, message)).toMatchObject({ permanent: true, throttled: false })
+    })
+
+    it.each([
+        [552, "5.2.2 Mailbox full, quota exceeded"],
+        [550, "5.7.1 Message rejected as spam by Content Filtering"],
+        [554, "5.7.1 Service unavailable; client host blocked using a policy"],
+        [421, "Try later"],
+        [451, "4.3.0 <r@example.org>: Temporary lookup failure"],
+    ])("%i %s is temporary and leaves the subscriber alone", (code, message) => {
+        expect(c(code, message)).toMatchObject({ permanent: false, throttled: false })
+    })
+
+    // Our own mailbox hit a sending limit: nothing is wrong with the recipient.
+    it.each([
+        [451, "4.7.1 Ratelimit exceeded for user"],
+        [550, "5.4.6 Daily sending limit exceeded"],
+        [421, "Too many messages, slow down"],
+        [554, "Sending quota exceeded for this account"],
+    ])("%i %s throttles the run", (code, message) => {
+        expect(c(code, message)).toMatchObject({ permanent: false, throttled: true })
+    })
+})
+
+describe("retry backoff (#294)", () => {
+    it("waits 10 min, 1 h, 4 h and 12 h between the 5 attempts", () => {
+        const MIN = 60_000
+        expect(MAX_SEND_ATTEMPTS).toBe(5)
+        expect([1, 2, 3, 4].map(retryDelayMs)).toEqual([10 * MIN, 60 * MIN, 240 * MIN, 720 * MIN])
+        expect(retryDelayMs(0)).toBe(0)
     })
 })
 

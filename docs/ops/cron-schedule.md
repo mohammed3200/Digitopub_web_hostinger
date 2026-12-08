@@ -20,7 +20,7 @@ Every endpoint:
 | Monthly metrics rollup | `POST /api/metrics/cron/monthly` | `0 3 1 * *` | Previous UTC month; `?month=YYYY-MM` override. Idempotent. |
 | User (ORCID) lifetime metrics | `POST /api/metrics/cron/user` | `0 4 * * *` | After daily aggregation. |
 | Event retention cleanup | `POST /api/metrics/cron/retention` | `0 5 * * 0` | ~18-month retention. 50 s soft deadline per run; 207 = more to delete next week (or run again). Also purges notification import staging (14 d) and never-confirmed alert subscribers (90 d). |
-| Publication detection | `POST /api/notifications/cron/detect` | `*/30 * * * *` | New OJS issues/articles → `publication_events` + **draft** issue campaigns (never sends). First run only stores the watermark. 207 = more than 200 candidates, continues next run. No-op (200 `skipped`) unless `NOTIFICATIONS_ENABLED=true`. |
+| Publication detection | `POST /api/notifications/cron/detect` | `*/30 * * * *` | New OJS issues/articles → `publication_events` + **draft** issue campaigns (never sends). First run only stores the watermark. 207 = more than 200 candidates, continues next run. No-op (200 `skipped`) unless `NOTIFICATIONS_ENABLED=true`. **Primary trigger since #294: the in-process scheduler** (`NOTIFY_INPROCESS_SCHEDULER=true`, every 60 s, lock window 55 s); this GitHub schedule is a backup and usually gets 429 because the lock is held. Each run stops after 45 s, or at the first sending-limit reply from the SMTP server. |
 | Article digests | `POST /api/notifications/cron/digests` | `0 7 * * *` | Daily digest draft every day; weekly digest draft on Mondays (UTC). Contiguous windows. Same kill switch. |
 | OJS write queue | `POST /api/ojs/cron/push-sync` | `*/10 * * * *` | Retries writes to OJS that failed when saved (journal specialization, #234). Exponential backoff per job (1 min … 6 h, no cap for retryable errors; permanent failures stop). 207 = jobs attempted in this run are still retrying or failed (see admin journal page); 200 = no attempted failures/retries, although jobs waiting for future backoff may remain queued. Needs `OJS_API_KEY` + user bridge reachable. |
 | Citation counts (#232) | `POST /api/metrics/cron/citations` | `30 6 * * *` | Refreshes times-cited for every published DigitoPub DOI from Crossref `is-referenced-by-count` and OpenAlex `cited_by_count` (keeps the higher) into `article_citation_counts`. Least recently checked first; 207 = more DOIs next run. A failed lookup keeps the last count. Pages only read the table. Optional `CROSSREF_MAILTO` for the polite-pool contact. |
@@ -130,3 +130,12 @@ populates:
 show "No data yet" until `CRON_SECRET` is set in prod **and** the daily metrics
 cron has run against recorded traffic. This is expected, not a regression. All
 other figures populate as soon as OJS is reachable / snapshots have synced.
+
+## Why the send queue runs in-process (#294)
+
+GitHub's scheduled workflows are best-effort. In November and December 2026 the `*/5` send schedule fired about 3 times a day instead of 288 times, so publication alerts went out at about 60 a day while the caps allowed 750. Since #294 the Next.js server ticks `notifications_send` itself every minute when `NOTIFY_INPROCESS_SCHEDULER=true`. It shares the `notifications_send_lock` job lock and the `sync_runs` ledger (`triggered_by = scheduler`), so the GitHub call and any second server process can never send twice. Check that it is working with:
+
+```sql
+SELECT triggered_by, COUNT(*), MAX(started_at) FROM sync_runs
+WHERE job_name = 'notifications_send' AND started_at > NOW() - INTERVAL 1 HOUR GROUP BY triggered_by;
+```

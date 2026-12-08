@@ -59,6 +59,22 @@ export function getSendLimits(): SendLimits {
     }
 }
 
-/** Retries for temporary SMTP failures; each waits attempts × 10 minutes. */
-export const MAX_SEND_ATTEMPTS = 3
-export const RETRY_BACKOFF_MS = 10 * 60 * 1000
+/**
+ * Retries for temporary SMTP failures (#294): 5 attempts, waiting 10 min,
+ * 1 h, 4 h and 12 h after attempts 1-4, so a short outage on the receiving
+ * side (e.g. "451 Temporary lookup failure") does not use up every attempt.
+ */
+export const MAX_SEND_ATTEMPTS = 5
+const RETRY_DELAYS_MS = [10, 60, 240, 720].map((m) => m * 60 * 1000)
+
+/** How long a delivery that has failed `attempts` times waits before its next try. */
+export function retryDelayMs(attempts: number): number {
+    if (attempts <= 0) return 0
+    return RETRY_DELAYS_MS[Math.min(attempts, RETRY_DELAYS_MS.length) - 1]
+}
+
+/**
+ * Longest a send run keeps sending (#294). Below every job-lock window used
+ * for notifications_send (55 s in-process, 4 min over HTTP), so two runs never overlap.
+ */
+export const SEND_RUN_TIME_BUDGET_MS = 45 * 1000
