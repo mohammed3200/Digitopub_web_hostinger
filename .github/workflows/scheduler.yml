@@ -5,7 +5,7 @@ name: Scheduler
 # that trigger. Schedule and endpoint semantics: docs/ops/cron-schedule.md.
 #
 # Needs the repository secret CRON_SECRET (same value as production).
-# 200 = done, 207 = partial (more work next run), 429 = another run holds
+# 200 = done, 207 = partial (cut short; the next run resumes), 429 = another run holds
 # the job lock, 503 = job disabled on the server: all expected. Anything
 # else fails the run, which shows in the Actions tab.
 #

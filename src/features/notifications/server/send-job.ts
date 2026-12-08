@@ -16,5 +16,8 @@ export const NOTIFICATIONS_DISABLED = { partial: false, stats: { skipped: true, 
 export async function runNotificationsSendJob(): Promise<{ partial: boolean; stats: Record<string, unknown> }> {
     if (!isNotificationsEnabled()) return NOTIFICATIONS_DISABLED
     const result = await runSendBatch(getNotificationTransport())
-    return { partial: result.remaining > 0, stats: { ...result } }
+    // Messages left in the queue under the rate limit are normal, not a partial
+    // run: the scheduler runs every minute, and counting them would flood the
+    // failed-sync-runs alert (#296). Partial means the run was cut short.
+    return { partial: result.throttled || result.timed_out, stats: { ...result } }
 }
