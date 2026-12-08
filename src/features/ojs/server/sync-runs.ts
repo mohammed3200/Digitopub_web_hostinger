@@ -1,7 +1,7 @@
 import { prisma } from "@/src/lib/db/config"
 
 export type SyncRunStatus = "running" | "success" | "partial" | "failed"
-export type SyncRunTrigger = "cron" | "http" | "drift" | "manual"
+export type SyncRunTrigger = "cron" | "http" | "drift" | "manual" | "scheduler"
 
 /**
  * Observability ledger for recurring jobs. Locking stays in

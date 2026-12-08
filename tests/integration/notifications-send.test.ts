@@ -175,26 +175,58 @@ describe("runSendBatch", () => {
         expect(m.headers.Precedence).toBe("bulk")
     })
 
-    it("suppresses a hard bounce and retries a soft failure up to 3 attempts", async () => {
+    it("suppresses a hard bounce and retries a soft failure up to 5 attempts with growing backoff (#294)", async () => {
         seed(2)
         const t = new FakeTransport()
         t.script.set("r0@example.org", { ok: false, permanent: true, error: "550 no such user" })
-        t.script.set("r1@example.org", { ok: false, permanent: false, error: "421 try later" })
+        t.script.set("r1@example.org", { ok: false, permanent: false, error: "451 4.3.0 Temporary lookup failure" })
 
         const r = await runSendBatch(t, { now: NOW, limits })
         expect(r).toMatchObject({ failed: 1, retried: 1, sent: 0 })
         expect(db.subscribers[0].status).toBe("bounced")
         expect(db.deliveries[1]).toMatchObject({ status: "queued", attempts: 1 })
 
-        // Still in backoff a minute later.
-        expect((await runSendBatch(t, { now: new Date(NOW.getTime() + 60_000), limits })).retried).toBe(0)
-        // Attempts 2 and 3 after their backoff; the third failure is final.
-        db.deliveries[1].updated_at = NOW
-        await runSendBatch(t, { now: new Date(NOW.getTime() + 11 * 60_000), limits })
-        await runSendBatch(t, { now: new Date(NOW.getTime() + 40 * 60_000), limits })
-        expect(db.deliveries[1]).toMatchObject({ status: "failed", attempts: 3 })
+        // Waits 10 min, 1 h, 4 h, 12 h after attempts 1-4 (the fake has no @updatedAt).
+        const MIN = 60_000
+        const at = (m: number) => new Date(NOW.getTime() + m * MIN)
+        let last = 0
+        for (const [wait, attempts] of [[10, 2], [60, 3], [240, 4], [720, 5]] as const) {
+            db.deliveries[1].updated_at = at(last)
+            expect((await runSendBatch(t, { now: at(last + wait - 1), limits })).retried).toBe(0)
+            await runSendBatch(t, { now: at(last + wait), limits })
+            expect(db.deliveries[1].attempts).toBe(attempts)
+            last += wait
+        }
+        expect(db.deliveries[1]).toMatchObject({ status: "failed", attempts: 5 })
         expect(db.subscribers[1].status).toBe("active")
         expect(db.campaigns[0].failed_count).toBe(2)
+    })
+
+    it("stops the run on a sending-limit reply without using an attempt or bouncing anyone (#294)", async () => {
+        seed(5)
+        const t = new FakeTransport()
+        t.script.set("r2@example.org", { ok: false, permanent: false, throttled: true, error: "451 4.7.1 Ratelimit exceeded" })
+
+        const r = await runSendBatch(t, { now: NOW, limits })
+        expect(r).toMatchObject({ sent: 2, failed: 0, retried: 0, throttled: true, remaining: 3 })
+        expect(t.sent).toHaveLength(2)
+        expect(db.deliveries[2]).toMatchObject({ status: "queued", attempts: 0, last_error: "451 4.7.1 Ratelimit exceeded" })
+        expect(db.subscribers[2].status).toBe("active")
+        // Nothing after the throttled row was even tried.
+        expect(db.deliveries.slice(3).every((d) => d.attempts === 0)).toBe(true)
+    })
+
+    it("stops sending when the run's time budget is used up (#294)", async () => {
+        seed(5)
+        const t = new FakeTransport()
+        let clock = 0
+        // Every send takes 20 s of the 45 s budget.
+        const orig = t.send.bind(t)
+        t.send = async (m) => { clock += 20_000; return orig(m) }
+
+        const r = await runSendBatch(t, { now: NOW, limits, clock: () => clock })
+        expect(r).toMatchObject({ sent: 3, timed_out: true, remaining: 2 })
+        expect(db.deliveries.slice(3).every((d) => d.status === "queued" && d.attempts === 0)).toBe(true)
     })
 
     it("skips a subscriber who unsubscribed after the campaign was queued", async () => {

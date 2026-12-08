@@ -73,6 +73,7 @@ Only required if integrating with an Open Journal Systems instance. The pool is 
 | `NOTIFY_FROM_NAME` | Default display name in the From header of alert mail (journal messages use the journal title) | `DigitoPub` | `src/lib/email/notification-transport.ts` |
 | `NOTIFY_MAX_PER_RUN` | Maximum alert emails sent per send-cron run | `20` | `src/features/notifications/server/config.ts` |
 | `NOTIFY_MAX_PER_HOUR` | Maximum alert emails sent per hour. Set to about 80% of the hosting plan's SMTP limit | `60` | `src/features/notifications/server/config.ts` |
+| `NOTIFY_INPROCESS_SCHEDULER` | `true` makes the running Next.js server run the notification send queue itself every minute (#294), under the same job lock as `POST /api/notifications/cron/send`. Use it in production: GitHub's scheduled workflows fire only a few times a day | unset (off) | `src/lib/scheduler/in-process.ts`, `instrumentation.ts` |
 | `NOTIFY_MAX_PER_DAY` | Maximum alert emails sent per day. Set to about 80% of the hosting plan's SMTP limit | `300` | `src/features/notifications/server/config.ts` |
 | `NOTIFY_UNSUBSCRIBE_MAILTO` | Optional mailbox for the `mailto:` entry in the List-Unsubscribe header. Unset, only the https one-click URL is sent | Unset | `src/lib/email/notification-transport.ts` |
 | `ALLOWED_FILE_TYPES` | Comma-separated allowed extensions | `pdf,doc,docx,txt,jpg,png` | Upload handlers |

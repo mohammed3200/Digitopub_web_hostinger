@@ -23,7 +23,11 @@ export interface NotificationMessage {
     fromName?: string | null
 }
 
-export type SendOutcome = { ok: true } | { ok: false; permanent: boolean; error: string }
+/**
+ * `permanent`: the recipient's address is bad (suppress it). `throttled`: our
+ * own mailbox hit a sending limit, so the caller should stop and try later.
+ */
+export type SendOutcome = { ok: true } | { ok: false; permanent: boolean; throttled?: boolean; error: string }
 
 export interface NotificationTransport {
     send(message: NotificationMessage): Promise<SendOutcome>
@@ -47,15 +51,32 @@ export function notificationFromAddress(name?: string | null): string {
     return `"${display}" <${address}>`
 }
 
+/** Wording of a sender-side sending/rate limit (our mailbox, not the recipient). */
+const SENDER_LIMIT = /rate ?limit|sending (limit|quota)|quota exceeded for|(daily|hourly|message) limit|limit exceeded|too many (messages|emails|mails|connections|recipients)|slow down|throttl/i
+
 /**
- * Classifies an SMTP failure. A 5xx reply means the recipient (or message)
- * is rejected for good; 4xx replies and connection errors may succeed later.
+ * Classifies an SMTP failure (#294). Only a reply about the recipient's
+ * address is a hard bounce: enhanced status 5.1.x or 5.2.1, or a bare 5xx
+ * with no enhanced status. A full mailbox (x.2.2), a policy or spam refusal
+ * (x.7.x) and every 4xx or connection error are temporary. A sending-limit
+ * reply means our own mailbox is over its limit: `throttled`, never a bounce.
  */
-export function classifySmtpError(err: unknown): { permanent: boolean; error: string } {
+export function classifySmtpError(err: unknown): { permanent: boolean; throttled: boolean; error: string } {
     const e = err as { responseCode?: number; message?: string; code?: string }
     const code = typeof e?.responseCode === "number" ? e.responseCode : null
     const message = (e?.message || e?.code || "Unknown SMTP error").slice(0, 500)
-    return { permanent: code !== null && code >= 500 && code < 600, error: code ? `${code} ${message}` : message }
+    const error = code ? `${code} ${message}` : message
+    if (code === null) return { permanent: false, throttled: false, error }
+
+    const enhanced = /\b([245])\.(\d{1,3})\.(\d{1,3})\b/.exec(message)
+    const mailboxFull = enhanced?.[2] === "2" && enhanced[3] === "2"
+    if (!mailboxFull && SENDER_LIMIT.test(message)) return { permanent: false, throttled: true, error }
+    if (code < 500 || code >= 600) return { permanent: false, throttled: false, error }
+
+    const permanent = enhanced
+        ? enhanced[2] === "1" || (enhanced[2] === "2" && enhanced[3] === "1")
+        : true
+    return { permanent, throttled: false, error }
 }
 
 export class SmtpNotificationTransport implements NotificationTransport {
@@ -71,6 +92,10 @@ export class SmtpNotificationTransport implements NotificationTransport {
             pool: true,
             maxConnections: 2,
             maxMessages: 50,
+            // A hung server must not outlast the send run's lock (#294); nodemailer's default socket timeout is 10 min.
+            connectionTimeout: 15_000,
+            greetingTimeout: 15_000,
+            socketTimeout: 30_000,
             host: env("SMTP_HOST"),
             port,
             secure: secureRaw !== undefined ? secureRaw === "true" : port === 465,

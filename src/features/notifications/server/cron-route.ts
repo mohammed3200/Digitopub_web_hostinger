@@ -14,8 +14,7 @@ import { sendEmail } from "@/src/lib/email/service"
 import { getAppBaseUrl, isNotificationsEnabled } from "./config"
 import { detectPublications } from "./detect-publications"
 import { runDigests } from "./digests"
-import { runSendBatch } from "./send-service"
-import { getNotificationTransport } from "@/src/lib/email/notification-transport"
+import { NOTIFICATIONS_DISABLED, SEND_JOB_NAME, runNotificationsSendJob } from "./send-job"
 
 /** Tells admins that drafts are waiting. Best effort: a mail failure never fails the job. */
 export async function notifyAdminsOfDrafts(count: number): Promise<void> {
@@ -37,7 +36,7 @@ export async function notifyAdminsOfDrafts(count: number): Promise<void> {
     }
 }
 
-const SKIPPED = { partial: false, stats: { skipped: true, reason: "NOTIFICATIONS_ENABLED is not true" } }
+const SKIPPED = NOTIFICATIONS_DISABLED
 
 const app = new Hono()
     .post("/detect", cronEndpoint("notifications_detect", async () => {
@@ -53,10 +52,7 @@ const app = new Hono()
         return { partial: false, stats: { digests: results } }
     }))
     // Shorter lock than the 5-minute schedule so a finished run never blocks the next tick.
-    .post("/send", cronEndpoint("notifications_send", async () => {
-        if (!isNotificationsEnabled()) return SKIPPED
-        const result = await runSendBatch(getNotificationTransport())
-        return { partial: result.remaining > 0, stats: { ...result } }
-    }, { lockWindowMs: 4 * 60 * 1000 }))
+    // Shares its lock with the in-process scheduler (#294): whichever comes first runs, the other gets 429.
+    .post("/send", cronEndpoint(SEND_JOB_NAME, runNotificationsSendJob, { lockWindowMs: 4 * 60 * 1000 }))
 
 export { app as notificationsCronRouter }

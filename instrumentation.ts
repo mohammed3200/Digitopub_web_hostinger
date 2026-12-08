@@ -12,6 +12,10 @@ export async function register() {
             console.error('[Instrumentation] Failed to start database initialization:', err)
         })
 
+        // #294: in-process scheduler for the notification send queue (NOTIFY_INPROCESS_SCHEDULER=true).
+        const { registerNode } = await import('./instrumentation-node')
+        await registerNode()
+
 
     }
 }
