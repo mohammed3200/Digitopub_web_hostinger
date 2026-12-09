@@ -1,5 +1,10 @@
 import { prisma } from "./config"
 import bcrypt from "bcryptjs"
+import { randomBytes } from "node:crypto"
+
+// Compared against when no user matches, so an unknown email costs about the
+// same as a wrong password and cannot be distinguished by response time (#303).
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(randomBytes(16).toString("hex"), 10)
 
 interface CreateUserParams {
   email: string
@@ -49,6 +54,9 @@ export async function verifyPassword(email: string, password: string) {
   })
 
   if (!user) {
+    // Equalize timing with the wrong-password path so a missing account is
+    // not distinguishable by how fast the request returns (#303).
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH)
     return null
   }
 
@@ -87,4 +95,18 @@ export async function getUserById(userId: string) {
     full_name: user.full_name,
     role: user.role,
   }
+}
+
+/**
+ * The admin's current session_version, or null when the row no longer exists.
+ * A token whose embedded session_version differs from this has been revoked
+ * (password reset / forced logout) and must be rejected (#303).
+ */
+export async function currentSessionVersion(userId: string): Promise<number | null> {
+  const user = await prisma.adminUser.findUnique({
+    where: { id: BigInt(userId) },
+    select: { session_version: true },
+  })
+
+  return user ? user.session_version : null
 }

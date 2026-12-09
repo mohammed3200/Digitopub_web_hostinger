@@ -1,6 +1,19 @@
 import { getSession } from "@/src/lib/db/auth"
+import { currentSessionVersion } from "@/src/lib/db/users"
 import { createMiddleware } from "hono/factory"
 import type { Context, Next } from "hono"
+import type { User } from "@/src/lib/db/auth-edge"
+
+/**
+ * Reject a session whose JWT was invalidated server-side (#303). Only engages
+ * when the token carries a session_version: legacy tokens issued before the
+ * field existed skip this check and lapse within the 24h token lifetime.
+ */
+async function sessionRevoked(session: User): Promise<boolean> {
+    if (session.session_version === undefined) return false
+    const current = await currentSessionVersion(session.id)
+    return current === null || current !== session.session_version
+}
 
 /**
  * Middleware that requires a valid authenticated session.
@@ -11,6 +24,10 @@ export const requireAuth = createMiddleware(async (c: Context, next: Next) => {
 
     if (!session) {
         return c.json({ success: false, error: "Unauthorized" }, 401)
+    }
+
+    if (await sessionRevoked(session)) {
+        return c.json({ success: false, error: "Session expired. Please sign in again." }, 401)
     }
 
     // Store session in context for downstream handlers
@@ -33,6 +50,10 @@ export const requireAdmin = createMiddleware(async (c: Context, next: Next) => {
         return c.json({ success: false, error: "Forbidden: administrative access required" }, 403)
     }
 
+    if (await sessionRevoked(session)) {
+        return c.json({ success: false, error: "Session expired. Please sign in again." }, 401)
+    }
+
     c.set("session", session)
     await next()
 })
@@ -53,6 +74,10 @@ export function requireRole(...roles: string[]) {
                 { success: false, error: `Forbidden: requires one of [${roles.join(", ")}] role` },
                 403
             )
+        }
+
+        if (await sessionRevoked(session)) {
+            return c.json({ success: false, error: "Session expired. Please sign in again." }, 401)
         }
 
         c.set("session", session)

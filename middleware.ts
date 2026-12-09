@@ -42,7 +42,7 @@ export async function middleware(request: NextRequest) {
   if (pathname === "/admin/login" && token) {
     try {
       const JWT_SECRET = getJwtSecret()
-      await jose.jwtVerify(token, JWT_SECRET)
+      await jose.jwtVerify(token, JWT_SECRET, { algorithms: ["HS256"] })
       return withNoindex(NextResponse.redirect(new URL("/admin/dashboard", request.url)), pathname)
     } catch {
       // Token invalid, let it proceed to login page
@@ -65,7 +65,7 @@ export async function middleware(request: NextRequest) {
 
     try {
       const JWT_SECRET = getJwtSecret()
-      await jose.jwtVerify(token, JWT_SECRET)
+      await jose.jwtVerify(token, JWT_SECRET, { algorithms: ["HS256"] })
       return withNoindex(NextResponse.next(), pathname)
     } catch (error) {
       console.error("JWT verification failed in middleware:", error)

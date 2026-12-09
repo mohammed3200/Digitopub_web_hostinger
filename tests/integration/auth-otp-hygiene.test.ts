@@ -141,6 +141,25 @@ describe('Admin OTP hygiene (hotfix A4)', () => {
   })
 
   // ═══════════════════════════════════════
+  // User enumeration — generic resend (#303)
+  // ═══════════════════════════════════════
+  describe('resend-code does not reveal account existence (#303)', () => {
+    it('returns a generic success (not 404) for an unknown email and generates no code', async () => {
+      vi.stubEnv('OTP_DELIVERY_METHOD', 'console') // non-production → delivery resolves
+      vi.mocked(prisma.adminUser.findUnique).mockResolvedValue(null as any)
+
+      const res = await postJson(app, '/api/auth/resend-code', { email: 'ghost@example.com' })
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.success).toBe(true)
+      // A non-existent account must not get a code minted or existing codes touched.
+      expect(prisma.verificationCode.create).not.toHaveBeenCalled()
+      expect(prisma.verificationCode.updateMany).not.toHaveBeenCalled()
+    })
+  })
+
+  // ═══════════════════════════════════════
   // Dev console delivery logs the digits
   // ═══════════════════════════════════════
   describe('dev console delivery', () => {
