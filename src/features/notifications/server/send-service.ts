@@ -17,6 +17,8 @@ import { composeMessage, loadComposeContext, type ComposeContext, type ComposeSu
 import { estimateSchedule, windowResetsAt } from "./send-schedule"
 
 const HOUR_MS = 60 * 60 * 1000
+/** Rows with failed attempts read per run to find ones whose backoff has passed. */
+const RETRY_SCAN_LIMIT = 500
 const ACTIVE_CAMPAIGN_STATUSES = ["queued", "sending"]
 
 export interface SendRunResult {
@@ -104,15 +106,26 @@ export async function runSendBatch(
     const budget = computeBudget(limits, sentLastHour, sentLastDay)
     const result: SendRunResult = { budget, sent: 0, failed: 0, retried: 0, skipped: 0, remaining: 0, completed_campaigns: [], promoted, throttled: false, timed_out: false }
 
-    // Over-fetch so rows still in backoff do not starve the batch.
-    const candidates = budget > 0
-        ? await prisma.notificationDelivery.findMany({
-            where: { status: "queued", campaign: { status: { in: ACTIVE_CAMPAIGN_STATUSES } } },
+    // Retries whose backoff has passed go first, then never-tried rows. They are
+    // read separately so rows still in backoff can never fill the window and
+    // starve the fresh rows behind them (2026-12-09: 60 rows in a 12 h backoff
+    // stopped all sending).
+    const queued = { status: "queued", campaign: { status: { in: ACTIVE_CAMPAIGN_STATUSES } } }
+    const due = budget > 0
+        ? (await prisma.notificationDelivery.findMany({
+            where: { ...queued, attempts: { gt: 0 } },
             orderBy: { id: "asc" },
-            take: budget * 3,
+            take: RETRY_SCAN_LIMIT,
+        })).filter((d) => retryReady(d.attempts, d.updated_at, now)).slice(0, budget)
+        : []
+    const fresh = budget > due.length
+        ? await prisma.notificationDelivery.findMany({
+            where: { ...queued, attempts: 0 },
+            orderBy: { id: "asc" },
+            take: budget - due.length,
         })
         : []
-    const batch = candidates.filter((d) => retryReady(d.attempts, d.updated_at, now)).slice(0, budget)
+    const batch = [...due, ...fresh]
 
     const rules = batch.length ? await loadRules() : []
     const contexts = new Map<string, ComposeContext>()

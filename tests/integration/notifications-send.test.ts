@@ -216,6 +216,17 @@ describe("runSendBatch", () => {
         expect(db.deliveries.slice(3).every((d) => d.attempts === 0)).toBe(true)
     })
 
+    it("sends fresh deliveries when many rows ahead of them are waiting to retry", async () => {
+        seed(40)
+        // The first 30 rows (more than budget * 3) failed recently and wait hours for their next try.
+        for (const d of db.deliveries.slice(0, 30)) Object.assign(d, { attempts: 4, last_error: "451 try later", updated_at: NOW })
+
+        const r = await runSendBatch(new FakeTransport(), { now: NOW, limits })
+        expect(r.sent).toBe(10)
+        expect(db.deliveries.slice(30).every((d) => d.status === "sent")).toBe(true)
+        expect(db.deliveries.slice(0, 30).every((d) => d.status === "queued" && d.attempts === 4)).toBe(true)
+    })
+
     it("stops sending when the run's time budget is used up (#294)", async () => {
         seed(5)
         const t = new FakeTransport()
