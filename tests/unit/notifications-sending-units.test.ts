@@ -72,6 +72,8 @@ describe("classifySmtpError", () => {
         [550, "5.4.6 Daily sending limit exceeded"],
         [421, "Too many messages, slow down"],
         [554, "Sending quota exceeded for this account"],
+        // Hostinger's reply once it blocked our mailbox (2026-12-09).
+        [554, "Message failed: 554 5.7.1 Outbound sending is disabled for this account"],
     ])("%i %s throttles the run", (code, message) => {
         expect(c(code, message)).toMatchObject({ permanent: false, throttled: true })
     })

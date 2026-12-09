@@ -52,7 +52,7 @@ export function notificationFromAddress(name?: string | null): string {
 }
 
 /** Wording of a sender-side sending/rate limit (our mailbox, not the recipient). */
-const SENDER_LIMIT = /rate ?limit|sending (limit|quota)|quota exceeded for|(daily|hourly|message) limit|limit exceeded|too many (messages|emails|mails|connections|recipients)|slow down|throttl/i
+const SENDER_LIMIT = /rate ?limit|sending (limit|quota)|quota exceeded for|(daily|hourly|message) limit|limit exceeded|too many (messages|emails|mails|connections|recipients)|slow down|throttl|sending is (disabled|suspended|blocked)/i
 
 /**
  * Classifies an SMTP failure (#294). Only a reply about the recipient's
