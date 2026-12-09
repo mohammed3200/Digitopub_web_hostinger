@@ -12,6 +12,9 @@ model AdminUser {
   full_name            String             @db.VarChar(255)
   role                 String             @default("admin") @db.VarChar(50)
   password_hash        String             @db.VarChar(255)
+  /// Bumped to invalidate every live admin JWT (password reset, forced logout).
+  /// A token carrying an older session_version than this row is rejected (#303).
+  session_version      Int                @default(0)
   created_at           DateTime           @default(now())
   updated_at           DateTime           @default(now()) @updatedAt
   country              String?            @db.VarChar(90)

@@ -240,6 +240,7 @@ app.post("/verify-code", zValidator("json", verifyCodeSchema), async (c) => {
       email: user.email,
       full_name: user.full_name,
       role: user.role,
+      session_version: user.session_version,
     })
 
     return c.json({
@@ -277,10 +278,21 @@ app.post("/resend-code", zValidator("json", resendCodeSchema), async (c) => {
       return c.json({ success: false, error: "OTP delivery is disabled." }, 503)
     }
 
-    // Verify user exists
+    // Generic success for an unknown email: never reveal whether an account
+    // exists (#303). Do comparable hashing work first so the two paths cannot
+    // be told apart by response time.
+    const genericResendResponse = () =>
+      c.json({
+        success: true,
+        message: delivery.method === 'console'
+          ? "New verification code generated in server console."
+          : "Verification code sent to your email.",
+      })
+
     const user = await prisma.adminUser.findUnique({ where: { email } })
     if (!user) {
-      return c.json({ success: false, error: "User not found" }, 404)
+      await bcrypt.hash(randomBytes(16).toString("hex"), 10)
+      return genericResendResponse()
     }
 
     // Invalidate existing codes
@@ -446,7 +458,12 @@ app.post("/reset-password", zValidator("json", resetPasswordSchema), async (c) =
         data: { used_at: now },
       })
       if (claimed.count !== 1) throw new ResetLinkInvalidError()
-      await tx.adminUser.update({ where: { id: row.user_id }, data: { password_hash: passwordHash } })
+      // Bump session_version so every JWT issued before this reset is rejected
+      // on its next API call (#303).
+      await tx.adminUser.update({
+        where: { id: row.user_id },
+        data: { password_hash: passwordHash, session_version: { increment: 1 } },
+      })
       // Retire any other open links for this user.
       await tx.passwordResetToken.updateMany({
         where: { user_id: row.user_id, used_at: null },
