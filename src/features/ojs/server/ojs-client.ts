@@ -18,7 +18,7 @@ function getPool(): Pool {
             throw new Error("OJS database is not configured. Set OJS_DATABASE_* env vars.")
         }
 
-        // Apply external hosting connection options like ssl and allowPublicKeyRetrieval
+        // Apply external hosting connection options like ssl
         pool = mysql.createPool({
             host: process.env.OJS_DATABASE_HOST,
             port: parseInt(process.env.OJS_DATABASE_PORT || "3306"),
@@ -40,7 +40,9 @@ function getPool(): Pool {
                 minVersion: 'TLSv1.2'
             },
             flags: ['+LOCAL_FILES'],
-            allowPublicKeyRetrieval: true,
+            // No allowPublicKeyRetrieval: mysql2 < 3.26 ignored it, and from 3.26 it
+            // opts in to fetching the server's RSA key without TLS
+            // (GHSA-cc6q-ch5m-cffx). The connection uses TLS, so the key is never needed.
             authSwitchHandler: function ({ pluginName, pluginData: _pluginData }: { pluginName: string; pluginData: Buffer }, cb: (err?: Error | null) => void) {
                 // If the server asks for mysql_native_password, but we KNOW it's caching_sha2_password
                 if (pluginName === 'mysql_native_password' || pluginName === 'caching_sha2_password') {
