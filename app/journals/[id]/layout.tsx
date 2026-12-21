@@ -4,6 +4,7 @@ import { cache } from "react"
 import { prisma } from "@/src/lib/db/config"
 import { resolveJournalOjsId } from "@/src/features/journals/server/resolve-journal"
 import { buildCanonical } from "@/src/lib/seo/canonical"
+import { journalCanonicalSegment } from "@/src/lib/seo/journal-path"
 import { PeriodicalJsonLd } from "@/components/seo/periodical-jsonld"
 
 // React.cache dedupes the resolver across generateMetadata + layout body
@@ -54,7 +55,9 @@ const getJournalForSeo = cache(async (id: string): Promise<JournalForSeo | null>
 export async function generateMetadata({ params }: LayoutProps): Promise<Metadata> {
   const { id } = await params
   const resolved = await cachedResolveJournalOjsId(id)
-  const canonicalId = resolved.found && resolved.ojsId ? resolved.ojsId : id
+  const canonicalId = resolved.found
+    ? journalCanonicalSegment({ ojs_path: resolved.ojsPath, ojs_id: resolved.ojsId }, id)
+    : id
   const canonicalUrl = buildCanonical(`/journals/${canonicalId}`)
 
   const journal = await getJournalForSeo(id)
@@ -82,7 +85,9 @@ export async function generateMetadata({ params }: LayoutProps): Promise<Metadat
 export default async function JournalSegmentLayout({ children, params }: LayoutProps) {
   const { id } = await params
   const resolved = await cachedResolveJournalOjsId(id)
-  const canonicalId = resolved.found && resolved.ojsId ? resolved.ojsId : id
+  const canonicalId = resolved.found
+    ? journalCanonicalSegment({ ojs_path: resolved.ojsPath, ojs_id: resolved.ojsId }, id)
+    : id
   const canonicalUrl = buildCanonical(`/journals/${canonicalId}`)
   const journal = await getJournalForSeo(id)
 

@@ -8,6 +8,7 @@ import {
 import { fetchCurrentIssue } from "@/src/features/journals/server/current-issue-service"
 import { isOjsConfigured } from "@/src/features/ojs/server/ojs-client"
 import { buildCanonical } from "@/src/lib/seo/canonical"
+import { journalCanonicalSegment } from "@/src/lib/seo/journal-path"
 
 // ISR: recompute the sitemap at most once per hour; serve the cached XML in
 // between so a cold OJS / DB cannot stall every crawler hit.
@@ -88,7 +89,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // ── Journals (Prisma) ───────────────────────────────────────────
   const journals = await withTimeout(
     prisma.journal.findMany({
-      select: { id: true, ojs_id: true, updated_at: true },
+      select: { id: true, ojs_id: true, ojs_path: true, updated_at: true },
     }),
     PER_QUERY_TIMEOUT_MS,
     "prisma.journal.findMany"
@@ -98,7 +99,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const ojsAvailable = isOjsConfigured()
 
   for (const journal of journals) {
-    const journalIdForUrl = journal.ojs_id ?? String(journal.id)
+    // Slug-first segment (ojs_path → ojs_id → numeric id) so the sitemap's
+    // URLs byte-match each page's own canonical (#311).
+    const journalIdForUrl = journalCanonicalSegment(journal, journal.id)
     const journalLastModified = journal.updated_at ?? now
 
     entries.push({
